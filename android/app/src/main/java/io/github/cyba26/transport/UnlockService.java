@@ -35,6 +35,14 @@ public class UnlockService extends Service {
     /** … et les passages rechargés toutes les 2 min, tant que l'écran reste allumé. */
     private static final long SCREEN_ON_REFRESH_MS = 120_000;
 
+    /**
+     * Vrai tant que le service existe. Chaque startForegroundService() oblige à rappeler
+     * startForeground(), ce qui republie la notification : certaines surcouches (Realme, Samsung…)
+     * la réaffichaient alors à chaque clic sur le widget. On ne démarre donc le service qu'une fois.
+     * Lu et écrit uniquement sur le thread principal (receivers et cycle de vie du service).
+     */
+    private static boolean running;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastRefreshAt;
 
@@ -84,7 +92,7 @@ public class UnlockService extends Service {
 
     /** Démarre le service s'il y a au moins un widget ; ignoré si Android l'interdit à cet instant. */
     static void start(Context context) {
-        if (WidgetUpdater.widgetIds(context).length == 0) return;
+        if (running || WidgetUpdater.widgetIds(context).length == 0) return;
         try {
             context.startForegroundService(new Intent(context, UnlockService.class));
         } catch (IllegalStateException | SecurityException e) {
@@ -100,6 +108,7 @@ public class UnlockService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        running = true;
         // Écran allumé : le chargement démarre avant même la fin du déverrouillage ;
         // le déverrouillage qui suit est absorbé par le délai minimal de WidgetUpdater
         IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
@@ -135,6 +144,7 @@ public class UnlockService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         handler.removeCallbacks(tick);
         unregisterReceiver(unlockReceiver);
         super.onDestroy();
@@ -160,6 +170,8 @@ public class UnlockService extends Service {
                 .setContentText(getString(R.string.unlock_notification_text))
                 .setContentIntent(openApp)
                 .setOngoing(true)
+                // Ne sonne ni ne s'affiche à nouveau si Android republie la notification
+                .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .build();
     }
